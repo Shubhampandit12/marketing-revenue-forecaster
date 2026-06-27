@@ -1,0 +1,45 @@
+# Runtime knobs read by the pipeline. Defaults are conservative/hackathon-safe.
+seed: 1729
+reporting_timezone: "UTC"
+
+revenue:
+  # Frozen Shopify net-revenue definition (regression-locked by a fixture value).
+  net_formula: "total_price - total_discounts - total_refunds"
+  include_tax: false
+  keep_financial_status: ["paid", "partially_refunded", "refunded"]
+
+features:
+  country: "US"
+  lags: [1, 7, 14, 28]
+  ewm_halflives: [7, 28]
+  tail_window: 56          # days of recent history used for the drift baseline
+  damping_phi: 0.92        # 0<phi<1 damped drift
+  level_estimator: "ewm"
+  slope_estimator: "theil_sen"
+  sparsity:
+    intermittent_zero_frac: 0.40
+    ultra_sparse_zero_frac: 0.80
+
+horizons: [30, 60, 90]
+
+uncertainty:
+  n_draws: 5000
+  min_conformal_windows: 9   # below this -> block-bootstrap downgrade
+  block_len: 7
+  corr_factor_loading: 0.5   # one-factor loading b
+  corr_shrinkage_lambda: 0.2 # Ledoit-Wolf-style shrink toward I
+  ar1_phi_cap: 0.9
+  eps: 1.0e-6
+
+budget:
+  filename_glob: "budget*.csv"
+  cv_threshold: 0.15         # below -> identifiability fallback to log-linear
+  min_spend_levels: 6
+  max_multiplier: 1.75       # hard extrapolation refusal beyond this x client max spend
+  n_param_draws: 200
+
+decision:
+  max_acceptable_risk: 0.30
+  reallocation_step: 0.10
+  max_candidates: 8
+  max_shift_per_channel: 0.25

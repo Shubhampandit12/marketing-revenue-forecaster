@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "sklearn_version": "1.9.0",
+  "numpy_version": "2.5.0",
+  "seed": 1729,
+  "feature_columns": [
+    "lag_1",
+    "lag_7",
+    "lag_14",
+    "lag_28",
+    "ewm_7",
+    "ewm_28",
+    "roll_std_28",
+    "is_holiday",
+    "is_bfcm",
+    "is_dec",
+    "dow_sin",
+    "dow_cos",
+    "month_sin",
+    "month_cos",
+    "is_weekend",
+    "seg_code"
+  ],
+  "benchmark": {
+    "carry_forward_mae_30d": 319.4703333333334
+  },
+  "horizons": [
+    30,
+    60,
+    90
+  ],
+  "n_segments": 8,
+  "train_panel": {
+    "n_days": 300,
+    "date_min": "2025-07-01",
+    "date_max": "2026-04-26",
+    "channels": [
+      "Direct",
+      "Google Ads",
+      "Meta Ads",
+      "Microsoft Ads",
+      "Organic Search"
+    ],
+    "reconciliation_max_abs_residual": 9.094947017729282e-13,
+    "spend_tier": "none",
+    "unknown_files": [],
+    "n_segments": 8
+  }
+}

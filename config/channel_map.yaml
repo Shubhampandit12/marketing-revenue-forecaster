@@ -1,0 +1,19 @@
+# Ordered, first-match-wins regex rules mapping GA4 source/medium -> channel.
+# Mirrors GA4 Default Channel Group logic. Case-insensitive. Unmatched -> "Other".
+# `paid_medium` gates what counts as paid traffic.
+paid_medium_regex: "^(.*cp.*|ppc|retargeting|paid.*|display)$"
+
+rules:
+  - {channel: "Google Ads",    source_regex: "google",                       require_paid: true}
+  - {channel: "Microsoft Ads", source_regex: "(bing|microsoft|msn|msads)",   require_paid: true}
+  - {channel: "Meta Ads",      source_regex: "(facebook|fb|instagram|ig|meta)", require_paid: true}
+  - {channel: "Organic Search",source_regex: "(google|bing|yahoo|duckduckgo)", medium_regex: "organic"}
+  - {channel: "Direct",        source_regex: "\\(direct\\)|direct",          medium_regex: "(none|\\(none\\))"}
+
+# Campaign-type inference from campaign-name tokens (first match wins). Else "Unspecified".
+campaign_type_rules:
+  - {type: "Non-Brand",    token_regex: "(nonbrand|non-brand|nb_|generic)"}
+  - {type: "Shopping/PMax", token_regex: "(shopping|pmax|performance.?max|smart.?shopping)"}
+  - {type: "Retargeting",  token_regex: "(retarget|remarket|rmkt|rtg)"}
+  - {type: "Prospecting",  token_regex: "(prospect|acq|cold|tof)"}
+  - {type: "Brand",        token_regex: "(^|[^n])brand|^br_"}

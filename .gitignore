@@ -1,0 +1,11 @@
+.venv*/
+__pycache__/
+*.pyc
+.DS_Store
+build/
+dist/
+.pytest_cache/
+*.egg-info/
+.ipynb_checkpoints/
+# NOTE: data/, pickle/model.pkl, and config/ are intentionally NOT ignored —
+# the scored clean-clone run depends on committed fixtures + the committed pickle.

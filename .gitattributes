@@ -1,0 +1,3 @@
+*.pkl binary
+*.csv binary -text
+*.sh text eol=lf

@@ -1,0 +1,73 @@
+# ============================================================================
+# CTF-X SCHEMA CONTRACT  (the single source of truth for INPUT aliasing + OUTPUT format)
+#
+# PLACEHOLDER SCHEMA — replace the `output` block at launch from the announced
+# predictions.csv spec. A pure rename / reorder / reshape / reformat needs NO
+# retraining and NO re-pickle: edit this file only, then re-run run.sh.
+# ============================================================================
+
+# ---- INPUT aliasing -------------------------------------------------------
+# Canonical internal name  <-  list of accepted source-header aliases.
+# Matching is case-insensitive and whitespace/punctuation-normalized
+# (e.g. "Source / Medium" -> "source/medium" -> "sourcemedium").
+inputs:
+  ga4:
+    required_canonical: [date, source_medium, sessions]
+    date_format: "%Y%m%d"
+    aliases:
+      date: ["date", "day", "ga_date"]
+      source_medium: ["source/medium", "sourcemedium", "session source / medium",
+                      "sessionsourcemedium", "source / medium"]
+      sessions: ["sessions", "session", "ga_sessions"]
+      conversions: ["conversions", "conversion", "ecommerceconversions", "transactions"]
+      revenue: ["revenue", "totalrevenue", "purchaserevenue", "ecommercerevenue",
+                "total revenue", "purchase revenue"]
+      campaign: ["campaign", "campaignname", "session campaign", "sessioncampaign"]
+      ad_cost: ["advertiseradcost", "cost", "adcost"]   # Tier-2 spend, Google-only when present
+  shopify:
+    required_canonical: [created_at, total_price]
+    date_format: null   # ISO8601 timestamps, parsed flexibly
+    aliases:
+      order_id: ["id", "orderid", "order id", "name", "order"]
+      created_at: ["created_at", "created at", "processed_at", "processed at"]
+      total_price: ["total_price", "total", "total price", "subtotal", "subtotal_price"]
+      total_discounts: ["total_discounts", "discount amount", "discounts", "total discount"]
+      total_refunds: ["total_refunds", "refunded amount", "refunds", "refund_amount"]
+      financial_status: ["financial_status", "financial status", "payment_status"]
+      utm_source: ["utm_source", "utm source", "source"]
+      utm_medium: ["utm_medium", "utm medium", "medium"]
+      utm_campaign: ["utm_campaign", "utm campaign"]
+  budget:
+    required_canonical: [channel, planned_spend]
+    date_format: null
+    aliases:
+      channel: ["channel", "platform", "source"]
+      horizon_days: ["horizon_days", "horizon", "period", "days"]
+      planned_spend: ["planned_spend", "spend", "budget", "planned budget", "cost"]
+
+# ---- OUTPUT format (predictions.csv) --------------------------------------
+# `shape` = long | wide.  `columns` declares the announced order + dtype + the
+# internal source field each column maps from.  na_representation is an explicit
+# non-blank token; inf is scrubbed BEFORE float_format is applied.
+output:
+  shape: long
+  float_format: "%.4f"
+  na_representation: "NA"
+  column_order: [segment_level, segment_id, horizon_days,
+                 revenue_p10, revenue_p50, revenue_p90,
+                 roas_p10, roas_p50, roas_p90, roas_status,
+                 calib_method, eff_sample_size, budget_source]
+  columns:
+    - {name: segment_level,  dtype: str,   nullable: false, source_field: segment_level}
+    - {name: segment_id,     dtype: str,   nullable: false, source_field: segment_id}
+    - {name: horizon_days,   dtype: int,   nullable: false, source_field: horizon_days}
+    - {name: revenue_p10,    dtype: float, nullable: false, source_field: p10}
+    - {name: revenue_p50,    dtype: float, nullable: false, source_field: p50}
+    - {name: revenue_p90,    dtype: float, nullable: false, source_field: p90}
+    - {name: roas_p10,       dtype: float, nullable: true,  source_field: roas_p10}
+    - {name: roas_p50,       dtype: float, nullable: true,  source_field: roas_p50}
+    - {name: roas_p90,       dtype: float, nullable: true,  source_field: roas_p90}
+    - {name: roas_status,    dtype: str,   nullable: false, source_field: roas_status}
+    - {name: calib_method,   dtype: str,   nullable: false, source_field: calib_method}
+    - {name: eff_sample_size,dtype: float, nullable: true,  source_field: eff_sample_size}
+    - {name: budget_source,  dtype: str,   nullable: false, source_field: budget_source}
