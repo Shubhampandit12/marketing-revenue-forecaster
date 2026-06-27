@@ -62,14 +62,17 @@ def predict(panel, bundle, data_dir, cfg):
     budget_by_h, budget_source = _budget.load_budget(data_dir, cfg)
 
     horizons = bundle["horizons"]
-    frames = []
-    for h in horizons:
-        spend = budget_by_h.get(h) or budget_by_h.get(None) or {}
-        staging = MC.run(qframe, horizons=[h], n_draws=cfg["uncertainty"]["n_draws"],
-                         cfg=cfg, seed=bundle["seed"], segment_spend=spend)
-        frames.append(staging)
-    out = pd.concat(frames, ignore_index=True)
-    out["calib_method"] = "simulate_aggregate"
-    out["eff_sample_size"] = float(cfg["uncertainty"]["n_draws"])
+    # inject the frozen, train-calibrated conformal band multiplier into the cfg the
+    # Monte-Carlo engine reads, so predict-time band width matches what train calibrated.
+    cfg_mc = {**cfg, "uncertainty": {**cfg["uncertainty"],
+                                     "band_multiplier": bundle.get("band_multiplier", 1.0)}}
+    # per-horizon spend map (budget file is per-horizon); fall back to a shared default
+    spend_map = {h: (budget_by_h.get(h) or budget_by_h.get(None) or {}) for h in horizons}
+    # ONE call with all horizons -> each horizon gets an independent RNG stream and the
+    # correlation Cholesky is built once.
+    out = MC.run(qframe, horizons=list(horizons), n_draws=cfg["uncertainty"]["n_draws"],
+                 cfg=cfg_mc, seed=bundle["seed"], segment_spend=spend_map)
+    out["calib_method"] = "conformal_simulate_aggregate"
+    out["mc_draws"] = float(cfg["uncertainty"]["n_draws"])
     out["budget_source"] = budget_source
     return out.sort_values(["segment_level", "segment_id", "horizon_days"]).reset_index(drop=True)

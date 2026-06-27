@@ -45,6 +45,15 @@ def build_facts(staging, recommendation=None):
     ch = staging[(staging.segment_level == "channel") & (staging.horizon_days == staging.horizon_days.min())]
     facts["channels"] = sorted(ch["segment_id"].tolist())
     facts["recommendation"] = recommendation or {"label": "do_nothing"}
+    # data-aware driver hypotheses (closed enum) derived from the actual forecast
+    drivers = ["baseline-trend"]
+    has_roas = (not bl.empty) and (bl["roas_status"] == "ok").any()
+    if has_roas:
+        drivers.append("spend-change")
+    # widening bands across horizon imply seasonality/holiday uncertainty
+    if len(tot.index) > 1:
+        drivers.append("seasonality")
+    facts["drivers"] = [d for d in drivers if d in DRIVER_ENUM]
     return facts, tokenmap
 
 
@@ -65,8 +74,11 @@ def _template_narrative(facts, tokenmap):
         roas_txt = f", blended ROAS ~{roas} over channels with known spend" if roas else ""
         lines.append(f"- **{h}-day:** expected revenue **{p50}** (P10 {p10} – P90 {p90}){roas_txt}.")
     lines.append("")
-    lines.append("**Likely drivers (hypotheses, not proven causes):** baseline-trend and "
-                 "seasonality dominate the projection; holiday/BFCM windows widen the upper band.")
+    drivers = facts.get("drivers") or ["baseline-trend"]
+    lines.append("**Likely drivers (hypotheses, not proven causes):** " +
+                 ", ".join(drivers) + " — associated with the projected level and the "
+                 "way the band widens with horizon. (Proving incremental lift needs a "
+                 "holdout/experiment, which is out of scope.)")
     rec = facts.get("recommendation", {})
     if rec.get("label") == "recommended":
         lines.append(f"\n**Recommended action:** {rec.get('move')} — projected uplift "

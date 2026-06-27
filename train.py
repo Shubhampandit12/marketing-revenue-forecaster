@@ -18,7 +18,46 @@ from ctfx import paths, seeds           # noqa: E402
 from ctfx import features as F          # noqa: E402
 from ctfx.ingest.load import load_panel  # noqa: E402
 from ctfx.core import bundle as B       # noqa: E402
+from ctfx.core.calibrate import calibrate_band_multiplier  # noqa: E402
+from ctfx.uncertainty import montecarlo as MC  # noqa: E402
 from sklearn.ensemble import HistGradientBoostingRegressor  # noqa: E402
+
+
+def _fit_triplet(X, y, seed):
+    hp = dict(max_iter=300, learning_rate=0.05, max_leaf_nodes=31,
+              min_samples_leaf=30, l2_regularization=1.0, random_state=seed, early_stopping=False)
+    return {str(a): HistGradientBoostingRegressor(loss="quantile", quantile=a, **hp).fit(X.values, y.values)
+            for a in (0.1, 0.5, 0.9)}
+
+
+def _rolling_records(panel, cfg, seed):
+    """Rolling-origin total-revenue forecasts (uncalibrated band) vs actuals — the
+    inputs to the frozen band-width multiplier. Mirrors the scored predict mechanics."""
+    daily_total = panel.groupby("date")["revenue"].sum().sort_index()
+    dates = daily_total.index
+    recs = []
+    for H in cfg["horizons"]:
+        for back in (0, 30, 60):
+            oi = len(dates) - H - back
+            if oi < 120:
+                continue
+            train = panel[panel["date"] <= dates[oi]]
+            actual = float(daily_total.iloc[oi + 1: oi + 1 + H].sum())
+            Xt, yt, meta = F.build_training_frame(train, cfg)
+            est = _fit_triplet(Xt, yt, seed)
+            Xf, fdf, _ = F.build_inference_frame(train, H, meta, cfg)
+            ql = {a: est[str(a)].predict(Xf.values) for a in (0.1, 0.5, 0.9)}
+            base = fdf["_base_log"].values
+            lo = np.clip(ql[0.5] - ql[0.1], 0, 1.5); hi = np.clip(ql[0.9] - ql[0.5], 0, 1.5)
+            fdf["p50"] = F.from_log(base); fdf["p10"] = F.from_log(base - lo); fdf["p90"] = F.from_log(base + hi)
+            fdf[["p10", "p50", "p90"]] = np.sort(fdf[["p10", "p50", "p90"]].to_numpy(), axis=1)
+            qf = fdf[["segment_id", "channel", "campaign_type", "campaign", "lead_time", "p10", "p50", "p90"]]
+            cfg1 = {**cfg, "uncertainty": {**cfg["uncertainty"], "band_multiplier": 1.0}}
+            st = MC.run(qf, horizons=[H], n_draws=cfg["uncertainty"]["n_draws"], cfg=cfg1, seed=seed)
+            row = st[st.segment_level == "total"].iloc[0]
+            recs.append({"H": H, "actual": actual, "p10": row["p10"],
+                         "p50": row["p50"], "p90": row["p90"]})
+    return recs
 
 
 def naive_benchmarks(panel, cfg):
@@ -40,16 +79,14 @@ def main():
     panel, rep = load_panel()
     X, y, meta = F.build_training_frame(panel, cfg)
 
-    hp = dict(max_iter=300, learning_rate=0.05, max_leaf_nodes=31,
-              min_samples_leaf=30, l2_regularization=1.0,
-              random_state=seed, early_stopping=False)
-    estimators = {}
-    for a in (0.1, 0.5, 0.9):
-        m = HistGradientBoostingRegressor(loss="quantile", quantile=a, **hp)
-        m.fit(X.values, y.values)
-        estimators[str(a)] = m
+    estimators = _fit_triplet(X, y, seed)
+
+    # Frozen conformal-style band multiplier: calibrate the band width on a rolling-
+    # origin backtest so the predictive interval targets ~80% coverage (clipped 0.5-1.5).
+    band_mult = calibrate_band_multiplier(_rolling_records(panel, cfg, seed))
 
     bundle = {
+        "band_multiplier": {k: float(v) for k, v in band_mult.items()},
         "schema_version": 1,
         "sklearn_version": sklearn.__version__,
         "numpy_version": np.__version__,

@@ -282,7 +282,7 @@ launch-day rename/reorder/reshape/reformat to match an announced spec is a
 
 Current declared columns (long shape): `segment_level, segment_id, horizon_days,
 revenue_p10, revenue_p50, revenue_p90, roas_p10, roas_p50, roas_p90, roas_status,
-calib_method, eff_sample_size, budget_source`.
+calib_method, mc_draws, budget_source`.
 
 ---
 

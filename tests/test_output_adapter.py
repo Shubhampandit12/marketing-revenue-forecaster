@@ -37,7 +37,7 @@ def _tiny_canonical():
             "roas_p90": [np.nan, 3.0],
             "roas_status": ["spend_unknown", "ok"],
             "calib_method": ["simulate_aggregate", "simulate_aggregate"],
-            "eff_sample_size": [5000.0, 5000.0],
+            "mc_draws": [5000.0, 5000.0],
             "budget_source": ["budget_file", "budget_file"],
         }
     )

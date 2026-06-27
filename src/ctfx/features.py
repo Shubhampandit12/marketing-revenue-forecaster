@@ -120,29 +120,43 @@ def build_training_frame(panel: pd.DataFrame, cfg: dict):
     return X, y, meta
 
 
-def compute_damped_drift_baseline(seg_rev_tail: np.ndarray, horizon: int, phi: float):
+def compute_damped_drift_baseline(seg_rev_tail: np.ndarray, horizon: int, phi: float,
+                                  recent_window: int = 14, max_daily_growth: float = 0.02):
     """Project the per-day EXPECTED revenue (mean) level forward, then return it in
     LOG space for the model spread to wrap around.
 
     Works in revenue space so it is robust to intermittent/zero-inflated segments:
     the mean of recent daily revenue is the right per-day expectation for a horizon
     SUM (summing medians of a zero-inflated series badly understates the total).
-    A damped multiplicative drift captures recent trend without runaway growth.
-    Stateless — computed from the segment's own recent tail at predict time.
+
+    Horizon-aware level: a SHORT horizon should track the most recent weeks, while a
+    LONG horizon should lean on the steadier long-run mean. We blend a responsive
+    recent-window mean with the long recency-weighted mean using a weight that decays
+    with the horizon (w~0.8 at 30d -> ~0 by 90d). A robust Theil-Sen slope on the log
+    tail gives the (damped, bounded) drift. Stateless — recomputed from the segment's
+    own recent tail at predict time; no per-segment state is stored in the pickle.
     """
+    from scipy.stats import theilslopes
+
     tail = np.asarray(seg_rev_tail, dtype="float64")
     tail = tail[np.isfinite(tail)]
     if tail.size == 0:
         return np.full(horizon, np.log1p(0.0))
-    # recency-weighted mean daily revenue (robust level for a sum)
+
+    # long-run recency-weighted mean (steady level for long horizons)
     w = 0.97 ** np.arange(tail.size)[::-1]
-    level = float(np.sum(tail * w) / np.sum(w))
-    # multiplicative drift from first-half vs second-half mean, damped & bounded
-    if tail.size >= 14:
-        half = tail.size // 2
-        m0 = max(tail[:half].mean(), 1e-9)
-        m1 = max(tail[half:].mean(), 1e-9)
-        daily_growth = np.clip((m1 / m0) ** (1.0 / half) - 1.0, -0.01, 0.01)
+    long_level = float(np.sum(tail * w) / np.sum(w))
+    # responsive recent level (last `recent_window` days) for short horizons
+    recent_level = float(tail[-min(recent_window, tail.size):].mean())
+    # horizon-decaying blend weight: ~0.8 at 30d, ~0.4 at 60d, ~0 at 90d
+    hw = float(np.clip(1.0 - (horizon - 30.0) / 60.0, 0.0, 0.8))
+    level = hw * recent_level + (1.0 - hw) * long_level
+
+    # robust drift: Theil-Sen slope of the log tail (per-day), damped & bounded
+    if tail.size >= 8:
+        logt = np.log1p(np.clip(tail, 0.0, None))
+        slope, *_ = theilslopes(logt, np.arange(tail.size))
+        daily_growth = float(np.clip(np.expm1(slope), -max_daily_growth, max_daily_growth))
     else:
         daily_growth = 0.0
     h = np.arange(1, horizon + 1)
@@ -164,7 +178,10 @@ def build_inference_frame(panel: pd.DataFrame, horizon: int, meta: FeatureMeta, 
     baselines = {}
     for sid, g in daily.groupby("segment_id", sort=True):
         tail_rev = g["revenue"].values[-fc["tail_window"]:]
-        base = compute_damped_drift_baseline(tail_rev, horizon, fc["damping_phi"])
+        base = compute_damped_drift_baseline(
+            tail_rev, horizon, fc["damping_phi"],
+            recent_window=fc.get("recent_window", 14),
+            max_daily_growth=fc.get("max_daily_growth", 0.02))
         baselines[sid] = base
         keys = g.iloc[-1]
         for i, fd in enumerate(future_dates):

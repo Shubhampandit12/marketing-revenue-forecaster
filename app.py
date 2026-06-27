@@ -20,6 +20,7 @@ from ctfx.core import bundle as B              # noqa: E402
 from ctfx.ingest.load import load_panel        # noqa: E402
 from ctfx.predict_core import predict          # noqa: E402
 from ctfx import recommend as R                # noqa: E402
+from ctfx.budget import load_budget            # noqa: E402
 from explain import generate_explanation       # noqa: E402
 
 st.set_page_config(page_title="CTF-X Forecaster", layout="wide")
@@ -72,21 +73,37 @@ ch = staging[(staging.segment_level == "channel") & (staging.horizon_days == hor
 st.dataframe(ch[["segment_id", "p10", "p50", "p90", "roas_p50", "roas_status"]]
              .rename(columns={"segment_id": "channel"}), use_container_width=True)
 
-# budget what-if
-st.subheader("Budget what-if (reallocation, uncertainty-aware)")
-spend_channels = ch[ch.roas_status == "ok"]["segment_id"].tolist()
-if len(spend_channels) >= 2:
+# budget what-if + recommendation
+st.subheader("Budget what-if — uncertainty-aware reallocation")
+budget_by_h, _src = load_budget(str(paths.data_dir()), cfg)
+spend = budget_by_h.get(horizon) or budget_by_h.get(None) or {}
+spend = {k[1]: v for k, v in spend.items()}            # {('channel',name):v} -> {name:v}
+ch_ok = ch[ch.roas_status == "ok"]["segment_id"].tolist()
+chosen = None
+if len(ch_ok) >= 2 and spend:
     rng = np.random.default_rng(cfg["seed"])
-    draws = {c: rng.lognormal(np.log(max(ch.set_index("segment_id").loc[c, "p50"], 1)), 0.3,
-                              cfg["uncertainty"]["n_draws"]) for c in spend_channels}
-    spend = {c: 11000 if "Google" in c else 8200 if "Meta" in c else 2400 for c in spend_channels}
-    recs = R.build_recommendation(panel, draws, spend, cfg)
-    st.table(pd.DataFrame(recs).head(5))
+    cset = ch.set_index("segment_id")
+    draws = {c: rng.lognormal(np.log(max(cset.loc[c, "p50"], 1)), 0.25,
+                              cfg["uncertainty"]["n_draws"]) for c in ch_ok if c in spend}
+    recs = R.build_recommendation(panel, draws, spend, cfg, horizon_days=horizon)
+    chosen = next((r for r in recs if r.get("label") == "recommended"), recs[0] if recs else None)
+    show = pd.DataFrame([r for r in recs if "move" in r]).head(5)
+    if not show.empty:
+        st.dataframe(show[["move", "expected_uplift_p50", "decision_risk", "label"]]
+                     .rename(columns={"expected_uplift_p50": "expected Δrevenue (P50)",
+                                      "decision_risk": "risk vs do-nothing"}),
+                     use_container_width=True)
+    if chosen and chosen.get("label") == "recommended":
+        st.success(f"**Recommended:** {chosen['move']} → +${chosen['expected_uplift_p50']:,.0f} "
+                   f"expected (risk {chosen['decision_risk']:.0%} vs holding).")
+    else:
+        st.info("**Hold current allocation** — no reallocation beat do-nothing within the risk threshold.")
 else:
-    st.info("Budget what-if needs ≥2 channels with known spend (supply a cost/budget file).")
+    st.info("Budget what-if needs ≥2 channels with known spend + a budget file in data/.")
 
-# AI narrative
+# AI narrative — grounded, and aware of the recommendation it just rendered
 st.subheader("Driver Analysis & Forecast Explanation")
-md, prov = generate_explanation(staging)
-st.caption(f"source: {prov['path']} ({prov.get('model') or 'deterministic template'})")
+md, prov = generate_explanation(staging, recommendation=chosen)
+st.caption(f"source: {prov['path']} ({prov.get('model') or 'deterministic template'}) — "
+           f"every figure is computed; the model only narrates")
 st.markdown(md)

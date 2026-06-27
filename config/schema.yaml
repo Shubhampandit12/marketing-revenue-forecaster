@@ -56,7 +56,7 @@ output:
   column_order: [segment_level, segment_id, horizon_days,
                  revenue_p10, revenue_p50, revenue_p90,
                  roas_p10, roas_p50, roas_p90, roas_status,
-                 calib_method, eff_sample_size, budget_source]
+                 calib_method, mc_draws, budget_source]
   columns:
     - {name: segment_level,  dtype: str,   nullable: false, source_field: segment_level}
     - {name: segment_id,     dtype: str,   nullable: false, source_field: segment_id}
@@ -69,5 +69,5 @@ output:
     - {name: roas_p90,       dtype: float, nullable: true,  source_field: roas_p90}
     - {name: roas_status,    dtype: str,   nullable: false, source_field: roas_status}
     - {name: calib_method,   dtype: str,   nullable: false, source_field: calib_method}
-    - {name: eff_sample_size,dtype: float, nullable: true,  source_field: eff_sample_size}
+    - {name: mc_draws,       dtype: float, nullable: true,  source_field: mc_draws}
     - {name: budget_source,  dtype: str,   nullable: false, source_field: budget_source}

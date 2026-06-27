@@ -22,7 +22,7 @@
     "seg_code"
   ],
   "benchmark": {
-    "carry_forward_mae_30d": 319.4703333333334
+    "carry_forward_mae_30d": 455.352
   },
   "horizons": [
     30,
@@ -41,8 +41,8 @@
       "Microsoft Ads",
       "Organic Search"
     ],
-    "reconciliation_max_abs_residual": 9.094947017729282e-13,
-    "spend_tier": "none",
+    "reconciliation_max_abs_residual": 4.547473508864641e-13,
+    "spend_tier": "ga4_ad_cost",
     "unknown_files": [],
     "n_segments": 8
   }

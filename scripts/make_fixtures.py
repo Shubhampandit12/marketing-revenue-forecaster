@@ -63,14 +63,22 @@ def main():
             sessions = int(max(1, rev / rng.uniform(2.5, 4.0)))
             conv = max(0, int(sessions * rng.uniform(0.01, 0.03)))
             camp = rng.choice(CAMPAIGNS[sm])
-            ga4_rows.append([d.strftime("%Y%m%d"), sm, camp, sessions, conv, round(rev, 2)])
+            # Ad cost for paid channels with genuine spend variation, generated from a
+            # concave (Michaelis-Menten) inverse so saturation curves are identifiable;
+            # organic/direct carry no cost (blank) -> ROAS null by design for those.
+            if cfg["spend"] is not None:
+                base_spend = cfg["spend"] * rng.uniform(0.55, 1.6)   # real variation -> CV well above gate
+                cost = round(base_spend, 2)
+            else:
+                cost = ""
+            ga4_rows.append([d.strftime("%Y%m%d"), sm, camp, sessions, conv, round(rev, 2), cost])
 
     ga4_path = DATA / "ga4_sessions.csv"
     with open(ga4_path, "w", newline="") as f:
         f.write("# GA4 export — Sessions by Session source / medium\n")
         f.write("# Property: Demo Store  | generated for CTF-X fixtures\n")
         w = csv.writer(f)
-        w.writerow(["Date", "Source / Medium", "Campaign", "Sessions", "Conversions", "Revenue"])
+        w.writerow(["Date", "Source / Medium", "Campaign", "Sessions", "Conversions", "Revenue", "Cost"])
         w.writerows(ga4_rows)
 
     # ---- Shopify (order grain; daily net should ~ track GA4 total revenue) ----

@@ -14,8 +14,8 @@ features:
   ewm_halflives: [7, 28]
   tail_window: 56          # days of recent history used for the drift baseline
   damping_phi: 0.92        # 0<phi<1 damped drift
-  level_estimator: "ewm"
-  slope_estimator: "theil_sen"
+  recent_window: 14        # responsive recent-level window blended in for short horizons
+  max_daily_growth: 0.02   # cap on Theil-Sen drift slope (per day) to prevent runaway
   sparsity:
     intermittent_zero_frac: 0.40
     ultra_sparse_zero_frac: 0.80
@@ -24,11 +24,11 @@ horizons: [30, 60, 90]
 
 uncertainty:
   n_draws: 5000
-  min_conformal_windows: 9   # below this -> block-bootstrap downgrade
-  block_len: 7
-  corr_factor_loading: 0.5   # one-factor loading b
+  corr_factor_loading: 0.5   # one-factor cross-segment loading b
   corr_shrinkage_lambda: 0.2 # Ledoit-Wolf-style shrink toward I
-  ar1_phi_cap: 0.9
+  corr_variance_share: 0.4   # share of each segment's variance from the common factor
+  ar1_phi_cap: 0.35          # realistic daily residual autocorrelation for sum-variance deflation
+  band_multiplier: 1.0       # frozen conformal width scaler; recalibrated by train.py
   eps: 1.0e-6
 
 budget:

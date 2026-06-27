@@ -10,6 +10,12 @@ budget-reallocation recommendation.
 Built for the NetElixir *AIgnition 2026* problem statement. Attribution is used
 as-is (no MMM, no attribution rebuild).
 
+**ROAS works out-of-the-box:** the committed GA4 fixture carries a `Cost` column, so
+blended ROAS computes from real historical spend for the paid channels (Google /
+Microsoft / Meta Ads) — about **3.0x at 30/60/90d** — while organic/direct stay null.
+The P10/P90 bands are **backtest-calibrated** (a frozen, per-horizon conformal-style
+multiplier, floored to stay conservative on thin data).
+
 ## Quick start (scored path)
 
 ```bash

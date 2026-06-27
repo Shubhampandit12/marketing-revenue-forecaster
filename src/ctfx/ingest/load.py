@@ -104,13 +104,45 @@ def classify_files(data_dir: Path) -> dict:
 
 # ----------------------------- readers ------------------------------------
 _NUM_RE = re.compile(r"[^0-9.\-]")
+_EU_RE = re.compile(r"^\s*\d{1,3}(\.\d{3})+,\d+\s*$")        # 1.234.567,89
+_PAREN_NEG_RE = re.compile(r"^\s*\(.*\)\s*$")                # (500.00) -> negative
+
+
+def _clean_one(v):
+    """Parse one money/number string, handling EU decimals and accounting negatives
+    without silently corrupting the value."""
+    if v is None:
+        return np.nan
+    s = str(v).strip()
+    if s == "" or s.lower() in ("nan", "none", "(not set)", "(none)"):
+        return np.nan
+    neg = bool(_PAREN_NEG_RE.match(s))
+    if _EU_RE.match(s.strip("()")):                          # 1.234,56 -> 1234.56
+        s = s.strip("()").replace(".", "").replace(",", ".")
+    else:
+        s = _NUM_RE.sub("", s.strip("()"))
+    if s in ("", ".", "-"):
+        return np.nan
+    try:
+        x = float(s)
+    except ValueError:
+        return np.nan
+    return -x if neg else x
 
 
 def _to_num(series: pd.Series) -> pd.Series:
-    return pd.to_numeric(
-        series.astype("string").str.replace(_NUM_RE.pattern, "", regex=True).replace("", np.nan),
-        errors="coerce",
-    )
+    return pd.to_numeric(series.map(_clean_one), errors="coerce")
+
+
+def _parse_dates(raw: pd.Series, fmt):
+    """Format-first (deterministic) then a tolerant fallback for rows still NaT, so a
+    YYYY-MM-DD or ISO GA4 export parses even when the configured format is YYYYMMDD."""
+    d = pd.to_datetime(raw, format=fmt, errors="coerce") if fmt else \
+        pd.to_datetime(raw, errors="coerce")
+    if d.isna().any():
+        fallback = pd.to_datetime(raw[d.isna()], errors="coerce")
+        d = d.fillna(fallback)
+    return d
 
 
 def read_ga4(paths_list: list[str]) -> pd.DataFrame:
@@ -124,8 +156,12 @@ def read_ga4(paths_list: list[str]) -> pd.DataFrame:
         for req in blk["required_canonical"]:
             if req not in df.columns:
                 raise IngestError(f"GA4 file {Path(fp).name} missing '{req}'. Headers seen: {list(df.columns)}")
-        # drop a stacked second date-range table: rows where date fails to parse
-        df["date"] = pd.to_datetime(df["date"], format=blk["date_format"], errors="coerce")
+        # tolerant date parse (format-first, then fallback); drop unparseable rows
+        # (e.g. a stacked second date-range table). Guard against a total parse failure.
+        df["date"] = _parse_dates(df["date"], blk["date_format"])
+        if df["date"].notna().mean() < 0.5:
+            raise IngestError(f"GA4 file {Path(fp).name}: <50% of date rows parsed — "
+                              f"check date format. Sample: {df['date'].head(3).tolist()}")
         df = df[df["date"].notna()].copy()
         sm = df["source_medium"].fillna("(other) / (none)")
         df["_source"] = sm.str.split("/").str[0].str.strip().str.lower()

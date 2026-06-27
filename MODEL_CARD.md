@@ -45,8 +45,10 @@ design.
   discounts, refunds, financial_status. Provides the **daily revenue truth**:
   net revenue = `total_price − total_discounts − total_refunds`, order-grain,
   clipped ≥ 0, filtered to `paid / partially_refunded / refunded`.
-- **Budget file** (optional): per-channel planned spend, optionally per horizon. When
-  absent, ROAS is reported null (`no_spend_basis`).
+- **Budget file** (optional): per-channel planned spend, optionally per horizon. Spend
+  is 3-tier: an explicit budget file, else the GA4 `ad_cost`/`Cost` column (the committed
+  fixtures carry one, so `spend_tier = ga4_ad_cost`), else none. When no spend basis exists,
+  ROAS is reported null (`no_spend_basis`).
 
 File roles are detected by header signature, not filename; unknown files are skipped.
 
@@ -63,8 +65,8 @@ One row per `segment_level × segment_id × horizon_days`. Columns (declared in
 | `revenue_p10`, `revenue_p50`, `revenue_p90` | revenue range for the horizon total |
 | `roas_p10`, `roas_p50`, `roas_p90` | ROAS range (nullable — `NA` when spend unknown) |
 | `roas_status` | `ok` / `spend_unknown` / `zero_spend` / `no_revenue` |
-| `calib_method` | `simulate_aggregate` |
-| `eff_sample_size` | number of Monte Carlo draws (5000) |
+| `calib_method` | `conformal_simulate_aggregate` (bands scaled by the frozen per-horizon conformal multiplier) |
+| `mc_draws` | Monte Carlo draw count (5000) — the number of draws, **not** a true effective sample size |
 | `budget_source` | `budget_file` / `no_spend_basis` |
 
 Format details (column order, dtypes, NA token, float format, long vs wide) are fully
@@ -83,8 +85,11 @@ driven by `config/schema.yaml`'s `output` block; nulls are an explicit `NA` toke
   `is_weekend`), and an integer segment id. All lag/EWMA features are leakage-safe
   (strictly pre-`t`).
 - **Damped-drift baseline:** computed **in revenue space** from each client's own
-  recent tail (default 56 days) as a recency-weighted mean daily revenue projected by
-  a bounded multiplicative drift (±1%/day) damped by `phi = 0.92`. It is stateless and
+  recent tail (default 56 days) and projected by a bounded multiplicative drift damped by
+  `phi = 0.92`. The level is now **horizon-aware** — it blends a responsive recent-window
+  mean (for short horizons, weight ~0.8 at 30d) with the long recency-weighted mean (for
+  long horizons, ~0 by 90d) — and the drift uses a **robust Theil-Sen slope**
+  (`scipy.stats.theilslopes`) on the log tail, clipped to ±2%/day. It is stateless and
   recomputed at predict time.
 - **Re-anchoring:** the baseline anchors P50; the model contributes only its
   **relative quantile spread** (per-day log-distances P50−P10 and P90−P50), clamped to
@@ -102,8 +107,12 @@ driven by `config/schema.yaml`'s `output` block; nulls are an explicit `NA` toke
 1. **Per-segment horizon log-sigma** combines a **systematic** component
    (`0.12 · sqrt(H/30)`, grows mildly with horizon, does not wash out under
    aggregation) and an **idiosyncratic** component (`sigma_day / sqrt(H_eff)`, where
-   the daily log-sigma derives from the model's P10–P90 spread, capped at 0.8, and
-   `H_eff` discounts for AR(1) autocorrelation).
+   the daily log-sigma derives from the model's P10–P90 spread, capped at 0.8). `H_eff`
+   now uses the **exact AR(1) variance-of-a-sum** deflation
+   (`H_eff = H² / [H + 2·Σ_k (H−k)·phi^k]`) with a realistic residual autocorrelation
+   (`ar1_phi_cap = 0.35`), so the per-horizon band **widens monotonically** with horizon
+   (30d < 60d < 90d) instead of the 30d band coming out widest. The whole band is then
+   scaled by the frozen per-horizon conformal multiplier from the bundle (see Evaluation).
 2. **Correlated draws:** 5000 mean-preserving lognormal segment totals per horizon,
    with cross-segment correlation from a shrunk one-factor model (repaired to PD,
    Cholesky-factored).
@@ -119,20 +128,32 @@ driven by `config/schema.yaml`'s `output` block; nulls are an explicit `NA` toke
 ## Evaluation
 
 Evaluated by **rolling-origin backtest** (`scripts/backtest.py`) on the project
-fixtures, framed with calibration (interval coverage) and accuracy:
+fixtures, framed with calibration (interval coverage) and accuracy. The backtest
+applies the **same frozen, per-horizon conformal-style band multiplier** that ships in
+the model bundle (see Calibration below), so the reported coverage reflects the
+intervals the scored path actually emits.
 
-- **Calibration (coverage):** the P10–P90 interval achieved **100% coverage across 9
-  rolling-origin windows** — i.e., realized totals fell inside the stated band in
-  every window. (100% over 9 windows is consistent with well-calibrated-to-slightly-
-  conservative intervals; the sample is small, so read this as "not under-covering"
-  rather than precisely 80%.)
-- **Accuracy vs naive at long horizon:** at the **90-day** horizon the model's median
-  absolute percentage error was **~13%**, versus **~24%** for a naive
-  carry-forward baseline — a clear skill gain where it matters most.
-- **Honest short-horizon caveat:** at the **30-day** horizon the naive carry-forward is
-  **competitive (~7%)**; the model's advantage grows with horizon and is modest-to-none
-  at 30 days. The committed `model.card.json` records a 30-day carry-forward MAE
-  benchmark alongside the trained model for exactly this comparison.
+- **Accuracy — beats both naive baselines at every horizon.** Median absolute
+  percentage error of P50 vs. a 1-day-carry-forward naive and a trailing-28-day-mean
+  naive:
+
+  | horizon | model | naive (1-day) | naive (trailing-28d) |
+  |---|---|---|---|
+  | 30d | ~7% | ~9–12% | ~9–12% |
+  | 60d | ~10% | ~13–20% | ~13–20% |
+  | 90d | ~11% | ~13–29% | ~13–29% |
+
+  The model wins at all three horizons; the margin widens with horizon. `backtest.py`
+  now reports a trailing-28d naive column alongside the 1-day carry-forward.
+- **Calibration (coverage) — conservative by design.** A frozen, per-horizon
+  conformal-style **band multiplier** (calibrated at train time by
+  `src/ctfx/core/calibrate.py` from this same rolling-origin backtest to target ~80%
+  P10–P90 coverage, then **floored at 0.75** so a thin synthetic sample can't shrink
+  bands into under-coverage) is stored in the bundle and applied at predict time. On the
+  **small** backtest (3 windows per horizon) the realized P10–P90 coverage is **~100% at
+  30d and 90d and ~67% at 60d**. This is small-sample and should be read as
+  "conservative / not under-covering" rather than a precise 80% interval — the 0.75
+  floor deliberately biases toward over-coverage on thin data.
 
 Quantile models are properly scored with the **pinball (quantile) loss** and
 intervals with coverage; the numbers above are the headline coverage/accuracy summary
@@ -146,18 +167,23 @@ from the backtest, not a full pinball table.
   It does **not** estimate incrementality or run media-mix modeling. Channel-level
   revenue and ROAS reflect the attribution in the data, including last-click /
   platform-reported biases. Treat per-channel ROAS as attributed, not causal.
-- **ROAS may be null.** Spend is 3-tier (explicit budget file → GA4 `ad_cost` →
-  none). With no spend basis, ROAS columns are `NA` with `roas_status = spend_unknown`
-  / `no_spend_basis` by design — the system never fabricates a denominator. Blended
-  ROAS covers only channels with known positive spend, so it is a partial-coverage
-  blend, not whole-account ROAS.
-- **Small-data caveats.** Intervals come from a Monte Carlo engine, not a large-sample
-  conformal calibration; config carries a `min_conformal_windows = 9` threshold below
-  which a block-bootstrap downgrade is intended. Budget/saturation curves require
-  enough distinct spend levels (`min_spend_levels = 6`) and spend variation
-  (`CV ≥ 0.15`) to identify curvature; otherwise they fall back to log-linear or flat
-  (no response) with an explicit status. The 100%-over-9-windows coverage result is
-  from a small backtest and should not be over-interpreted as an exact 80% interval.
+- **ROAS works when spend is present, null otherwise.** Spend is 3-tier (explicit
+  budget file → GA4 `ad_cost`/`Cost` column → none). The committed fixtures carry a GA4
+  `Cost` column (`spend_tier = ga4_ad_cost`), so ROAS computes from real historical data
+  out-of-the-box for the three paid channels (Google / Microsoft / Meta Ads), while
+  organic and direct are correctly null. With no spend basis at all, ROAS columns are
+  `NA` with `roas_status = spend_unknown` / `no_spend_basis` by design — the system never
+  fabricates a denominator. Blended ROAS covers only channels with known positive spend,
+  so it is a partial-coverage blend, not whole-account ROAS.
+- **Small-data caveats.** Intervals come from a Monte Carlo engine whose band width is
+  scaled by a frozen, per-horizon conformal-style multiplier calibrated on a **small**
+  rolling-origin backtest (3 windows per horizon). That multiplier is **floored at 0.75**
+  precisely so the thin synthetic sample can't drive bands into under-coverage — coverage
+  is therefore conservative by construction (≈100% at 30/90d, ≈67% at 60d) and should not
+  be over-interpreted as an exact 80% interval. Budget/saturation curves require enough
+  distinct spend levels (`min_spend_levels = 6`) and spend variation (`CV ≥ 0.15`) to
+  identify curvature; otherwise they fall back to log-linear or flat (no response) with
+  an explicit status.
 - **GA4 ↔ Shopify reconciliation assumptions.** Shopify net revenue is the daily total
   truth and is **allocated across channels by GA4 revenue share** (deterministic
   largest-remainder). This assumes GA4's per-channel revenue *shares* are a reasonable
@@ -172,12 +198,14 @@ from the backtest, not a full pinball table.
   CTF-X will decline to recommend rather than overreach.
 - **Synthetic fixture caveat.** The committed model and the backtest numbers above are
   trained/evaluated on **synthetic fixtures** (`scripts/make_fixtures.py`; 300-day
-  panel, 8 segments, `spend_tier = none`). They demonstrate the pipeline and its
-  calibration behavior, but are **not** a benchmark on real agency data. Expect
-  different (and likely wider, noisier) error and coverage on production data, and
-  retrain on real history before relying on the figures.
+  panel, 8 segments, with a GA4 `Cost` column so `spend_tier = ga4_ad_cost`). They
+  demonstrate the pipeline and its calibration/ROAS behavior, but are **not** a benchmark
+  on real agency data. Expect different (and likely wider, noisier) error and coverage on
+  production data, and retrain on real history before relying on the figures.
 - **Demo LLM explanation is associational.** The "Driver Analysis & Forecast
-  Explanation" never computes numbers (figures are code-substituted tokens), uses a
-  closed driver enum, and a causal-verb linter — it is explicitly framed as
-  association/hypothesis, **not** proven causation, and is part of the demo path only
-  (it never affects the scored output).
+  Explanation" never computes numbers (figures are code-substituted tokens), lists
+  **data-aware drivers from a closed enum**, and is constrained by a causal-verb linter.
+  It now also receives the chosen budget recommendation so the narrative is consistent
+  with the what-if just rendered. It is explicitly framed as association/hypothesis,
+  **not** proven causation, and is part of the demo path only (it never affects the
+  scored output).

@@ -12,23 +12,26 @@ import numpy as np
 from . import saturation as S
 
 
-def _channel_panels(panel):
-    """Per-channel (spend, revenue) period arrays for curve fitting. Uses weekly sums
-    to get a few distinct spend levels."""
-    p = panel.copy()
-    p["week"] = p["date"].dt.to_period("W").dt.start_time
-    g = p.groupby(["channel", "week"], as_index=False).agg(spend=("spend", "sum"),
-                                                            revenue=("revenue", "sum"))
+def _channel_panels(panel, horizon_days):
+    """Per-channel (spend, revenue) arrays for curve fitting, aggregated to NON-
+    overlapping windows of `horizon_days` so the curve's spend domain is on the SAME
+    grain as the planned-budget query (a 30/60/90-day total), not weekly."""
+    p = panel.sort_values("date").copy()
+    origin = p["date"].min()
+    p["win"] = ((p["date"] - origin).dt.days // max(int(horizon_days), 1))
+    g = p.groupby(["channel", "win"], as_index=False).agg(spend=("spend", "sum"),
+                                                          revenue=("revenue", "sum"))
     return {ch: (d["spend"].values, d["revenue"].values) for ch, d in g.groupby("channel")}
 
 
-def build_recommendation(panel, channel_revenue_draws, spend_by_channel, cfg):
+def build_recommendation(panel, channel_revenue_draws, spend_by_channel, cfg, horizon_days=30):
     """channel_revenue_draws: {channel: ndarray(n_draws,)} horizon revenue draws.
-    spend_by_channel: {channel: planned spend}. Returns ranked list of dict records.
-    """
+    spend_by_channel: {channel: planned spend for the horizon}. Returns ranked records.
+    Curves are fit on spend aggregated to `horizon_days` windows so the planned budget
+    sits inside the observed spend domain (not flagged as extrapolation by a units gap)."""
     dcfg = cfg["decision"]
     curves = {ch: S.fit_channel_curve(sp, rev, cfg)
-              for ch, (sp, rev) in _channel_panels(panel).items()}
+              for ch, (sp, rev) in _channel_panels(panel, horizon_days).items()}
     channels = [c for c in spend_by_channel
                 if spend_by_channel.get(c) and np.isfinite(spend_by_channel[c]) and spend_by_channel[c] > 0
                 and c in channel_revenue_draws]
