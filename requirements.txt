@@ -9,3 +9,12 @@ scikit-learn==1.9.0
 scipy==1.18.0
 six==1.17.0
 threadpoolctl==3.6.0
+
+# Below: demo-path deps (app.py / explain.py), NOT used by the scored path
+# (predict.py / generate_features.py never import these — enforced by
+# .ci/offline_guard.py, which checks actual code imports, not what's installed).
+# Present here only because Streamlit Community Cloud installs from this file.
+anthropic==0.103.1
+streamlit==1.58.0
+plotly==6.8.0
+Jinja2==3.1.6
